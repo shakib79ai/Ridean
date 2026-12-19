@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useState, type CSSProperties, type ReactNode } from 'react';
-import type { QuoteSearchRequest } from '@ridean/shared';
-import { encodeSearch, serviceGlyph } from '@ridean/web-core';
+import { HOURLY_MIN_HOURS, type QuoteSearchRequest } from '@ridean/shared';
+import { HoursStepper, encodeSearch, serviceGlyph } from '@ridean/web-core';
 import { C, Field } from '@/components/site/ui';
 import { CalendarIcon, Stroke } from '@/components/booking/icons';
 import { Cta, DateTimeRow, FormError, PlaceField } from '@/components/booking/parts';
@@ -25,7 +25,11 @@ const RENT_TIME = '10:00';
 function HeroSearch() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('ride');
-  const [now, setNow] = useState(true);
+  // Ride: 'now', 'schedule' or 'hourly' (a chauffeur by the hour).
+  const [mode, setMode] = useState<'now' | 'schedule' | 'hourly'>('now');
+  const now = mode === 'now';
+  const hourly = tab === 'ride' && mode === 'hourly';
+  const [hours, setHours] = useState(HOURLY_MIN_HOURS);
   const first = defaultDateTime(1);
   const [date, setDate] = useState(first.date);
   const [time, setTime] = useState(first.time);
@@ -58,6 +62,13 @@ function HeroSearch() {
       if (!rentalPickupAt || !rentalReturnAt) return setError('Choose pick-up and return dates');
       if (rentalReturnAt <= rentalPickupAt) return setError('Return must be after pick-up');
       req = { service: 'rent', pickup: toGeo(pickup), rentalPickupAt, rentalReturnAt };
+    } else if (hourly) {
+      const at = dateTimeToIso(date, time);
+      if (!at) return setError('Choose a start date and time');
+      if (Date.parse(at) < Date.now()) return setError('Start time is in the past');
+      req = { service: 'hourly', pickup: toGeo(pickup), pickupAt: at, hours, ...(validAddress(dropoff) ? { dropoff: toGeo(dropoff) } : {}) };
+      setBusy(true);
+      return router.push(`/book/hourly?s=${encodeSearch(req)}`);
     } else {
       if (!validAddress(dropoff)) return setError(tab === 'airport' ? 'Enter a drop-off' : 'Enter a destination');
       const scheduled = tab === 'airport' || !now;
@@ -120,15 +131,15 @@ function HeroSearch() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {tab === 'ride' && (
           <div className="dz-segw" role="group" aria-label="When">
-            <button type="button" className={`dz-seg ${now ? 'on' : ''}`} aria-pressed={now} onClick={() => setNow(true)}>
-              Now
-            </button>
-            <button type="button" className={`dz-seg ${!now ? 'on' : ''}`} aria-pressed={!now} onClick={() => setNow(false)}>
-              Schedule
-            </button>
+            {(['now', 'schedule', 'hourly'] as const).map((m) => (
+              <button key={m} type="button" className={`dz-seg ${mode === m ? 'on' : ''}`} aria-pressed={mode === m} onClick={() => setMode(m)}>
+                {m === 'now' ? 'Now' : m === 'schedule' ? 'Schedule' : 'Hourly'}
+              </button>
+            ))}
           </div>
         )}
         {((tab === 'ride' && !now) || tab === 'airport') && <DateTimeRow date={date} time={time} onDate={setDate} onTime={setTime} dateLabel={tab === 'airport' ? 'Pickup date' : 'Date'} timeLabel={tab === 'airport' ? 'Pickup time' : 'Time'} />}
+        {hourly && <HoursStepper value={hours} min={HOURLY_MIN_HOURS} onChange={setHours} big={30} />}
         <PlaceField
           label={tab === 'rent' ? 'Pickup location' : 'Pickup'}
           name="pickup"
@@ -153,11 +164,11 @@ function HeroSearch() {
           </div>
         ) : (
           <PlaceField
-            label={tab === 'airport' ? 'Drop-off' : 'Where to?'}
+            label={tab === 'airport' ? 'Drop-off' : hourly ? 'Final drop-off (optional)' : 'Where to?'}
             name="dest"
             value={dropoff}
             onChange={setDropoff}
-            placeholder={tab === 'airport' ? 'Airport, hotel, city or address' : 'Enter a destination'}
+            placeholder={tab === 'airport' ? 'Airport, hotel, city or address' : hourly ? 'Where the booking ends' : 'Enter a destination'}
             onSwap={() => {
               setPickup(dropoff);
               setDropoff(pickup);
@@ -166,7 +177,7 @@ function HeroSearch() {
         )}
         <FormError message={error} />
         <Cta type="submit" disabled={busy} style={{ height: 50 }}>
-          {active.cta}
+          {hourly ? 'Find a chauffeur' : active.cta}
         </Cta>
       </div>
     </form>
