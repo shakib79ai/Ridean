@@ -2,9 +2,10 @@
 
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { SERVICES, VEHICLE_CLASSES, type CoreServiceKey, type QuoteSearchRequest } from '@ridean/shared';
+import { HOURLY_MIN_HOURS, LUXURY_CLASS_KEYS, SERVICES, VEHICLE_CLASSES, type CoreServiceKey, type QuoteSearchRequest } from '@ridean/shared';
 import { IconArrow, IconBag, IconCalendar, IconClock, IconGlobe, IconLocate, IconPin, IconPlane, IconSwap, IconUser, SERVICE_ICON } from './icons';
 import { defaultLocal, encodeSearch, localToIso } from './search-params';
+import { HoursStepper } from './Chauffeur';
 
 export interface BookingSearchProps {
   /** Which service tabs to show (default: Ride Now, Airport transfer, Rent a car) */
@@ -14,6 +15,8 @@ export interface BookingSearchProps {
   hideTabs?: boolean;
   /** Where results are shown, default /quotes */
   resultsPath?: string;
+  /** Where the Ride tab's Hourly option goes, default /hourly */
+  hourlyPath?: string;
   className?: string;
   footer?: ReactNode;
 }
@@ -26,10 +29,12 @@ const BUTTON_LABEL: Record<CoreServiceKey, string> = {
   luxury: 'Find a luxury car',
 };
 
-export function BookingSearch({ services = ['ride_now', 'airport_transfer', 'rent'], initialService, hideTabs, resultsPath = '/quotes', className, footer }: BookingSearchProps) {
+export function BookingSearch({ services = ['ride_now', 'airport_transfer', 'rent'], initialService, hideTabs, resultsPath = '/quotes', hourlyPath = '/hourly', className, footer }: BookingSearchProps) {
   const router = useRouter();
   const [service, setService] = useState<CoreServiceKey>(initialService ?? services[0]);
-  const [now, setNow] = useState(true);
+  // Ride tab: 'now', 'schedule' or 'hourly' (a chauffeur by the hour).
+  const [mode, setMode] = useState<'now' | 'schedule' | 'hourly'>('now');
+  const now = mode === 'now';
   const [tripType, setTripType] = useState<'one_way' | 'return'>('one_way');
   const [pickup, setPickup] = useState('');
   const [dropoff, setDropoff] = useState('');
@@ -48,6 +53,7 @@ export function BookingSearch({ services = ['ride_now', 'airport_transfer', 'ren
   const [locating, setLocating] = useState(false);
 
   const def = SERVICES[service];
+  const hourly = def.supportsNow && mode === 'hourly';
   const has = (f: string) => def.fields.includes(f as never);
 
   function locate() {
@@ -70,6 +76,14 @@ export function BookingSearch({ services = ['ride_now', 'airport_transfer', 'ren
     e.preventDefault();
     setError('');
     if (!pickup.trim()) return setError(service === 'rent' ? 'Enter a pick-up location' : 'Enter a pickup location');
+    if (hourly) {
+      const pickupAt = localToIso(when);
+      if (!pickupAt) return setError('Choose a start date and time');
+      if (Date.parse(pickupAt) < Date.now()) return setError('Start time is in the past');
+      const h: QuoteSearchRequest = { service: 'hourly', pickup: { address: pickup.trim(), ...airportCode(pickup) }, pickupAt, hours };
+      if (dropoff.trim()) h.dropoff = { address: dropoff.trim(), ...airportCode(dropoff) };
+      return router.push(`${hourlyPath}?s=${encodeSearch(h)}`);
+    }
     if (has('dropoff') && service !== 'hourly' && !dropoff.trim()) return setError('Enter a destination');
     const req: QuoteSearchRequest = { service, pickup: { address: pickup.trim(), ...airportCode(pickup) } };
     if (has('dropoff') && dropoff.trim()) req.dropoff = { address: dropoff.trim(), ...airportCode(dropoff) };
@@ -113,16 +127,18 @@ export function BookingSearch({ services = ['ride_now', 'airport_transfer', 'ren
         {def.supportsNow && (
           <div className="rd-row" style={{ flexWrap: 'wrap' }}>
             <div className="rd-seg" style={{ flex: '1 1 220px' }}>
-              <button type="button" aria-pressed={now} onClick={() => setNow(true)}>Now</button>
-              <button type="button" aria-pressed={!now} onClick={() => setNow(false)}>Schedule</button>
+              <button type="button" aria-pressed={mode === 'now'} onClick={() => setMode('now')}>Now</button>
+              <button type="button" aria-pressed={mode === 'schedule'} onClick={() => setMode('schedule')}>Schedule</button>
+              <button type="button" aria-pressed={mode === 'hourly'} onClick={() => setMode('hourly')}>Hourly</button>
             </div>
             {!now && (
-              <Field icon={<IconCalendar />} label="Pickup time" style={{ flex: '1 1 200px', minHeight: 44 }}>
+              <Field icon={<IconCalendar />} label={hourly ? 'Start time' : 'Pickup time'} style={{ flex: '1 1 200px', minHeight: 44 }}>
                 <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
               </Field>
             )}
           </div>
         )}
+        {hourly && <HoursStepper value={hours} min={HOURLY_MIN_HOURS} onChange={setHours} big={30} />}
 
         {has('tripType') && (
           <>
@@ -145,10 +161,10 @@ export function BookingSearch({ services = ['ride_now', 'airport_transfer', 'ren
         {has('dropoff') && (
           <Field
             icon={<IconPin />}
-            label={service === 'airport_transfer' ? 'Drop-off' : 'Where to?'}
+            label={service === 'airport_transfer' ? 'Drop-off' : hourly ? 'Final drop-off (optional)' : 'Where to?'}
             action={<button type="button" className="rd-field-action" aria-label="Swap pickup and drop-off" onClick={() => { setPickup(dropoff); setDropoff(pickup); }}><IconSwap /></button>}
           >
-            <input value={dropoff} onChange={(e) => setDropoff(e.target.value)} placeholder={service === 'airport_transfer' ? 'Airport, hotel, city or address' : 'Enter a destination'} />
+            <input value={dropoff} onChange={(e) => setDropoff(e.target.value)} placeholder={service === 'airport_transfer' ? 'Airport, hotel, city or address' : hourly ? 'Where the booking ends' : 'Enter a destination'} />
           </Field>
         )}
 
@@ -201,7 +217,7 @@ export function BookingSearch({ services = ['ride_now', 'airport_transfer', 'ren
               <Field icon={SERVICE_ICON.ride_now({ size: 20 })} label="Vehicle class">
                 <select value={vehicleClass} onChange={(e) => setVehicleClass(e.target.value)}>
                   <option value="">Any class</option>
-                  {VEHICLE_CLASSES.filter((v) => service !== 'luxury' || v.key === 'business' || v.key === 'black').map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
+                  {VEHICLE_CLASSES.filter((v) => service !== 'luxury' || LUXURY_CLASS_KEYS.includes(v.key)).map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
                 </select>
               </Field>
             )}
@@ -218,7 +234,7 @@ export function BookingSearch({ services = ['ride_now', 'airport_transfer', 'ren
         {error && <div className="rd-alert" role="alert">{error}</div>}
 
         <button type="submit" className="rd-btn rd-btn-block" style={{ height: 54, fontSize: 19 }}>
-          {BUTTON_LABEL[service]} <IconArrow size={22} />
+          {hourly ? 'Find a chauffeur' : BUTTON_LABEL[service]} <IconArrow size={22} />
         </button>
         {footer}
       </div>

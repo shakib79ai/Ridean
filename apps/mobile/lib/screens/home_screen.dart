@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../api/models.dart';
 import '../state/providers.dart';
 import '../theme.dart';
+import '../widgets/chauffeur.dart';
 import '../widgets/kit.dart';
 import 'book/ride_screen.dart';
 
@@ -117,7 +118,10 @@ class _HeroSearch extends ConsumerStatefulWidget {
 class _HeroSearchState extends ConsumerState<_HeroSearch> {
   final _pickup = TextEditingController();
   final _dropoff = TextEditingController();
-  bool _now = true;
+  /// 'now', 'schedule' or 'hourly' (book a chauffeur by the hour).
+  String _mode = 'now';
+  bool get _now => _mode == 'now';
+  int _hours = 3;
   DateTime _when = defaultDateTime(1);
   String? _error;
 
@@ -158,6 +162,8 @@ class _HeroSearchState extends ConsumerState<_HeroSearch> {
     String? err;
     if (!validAddress(_pickup.text)) {
       err = 'Enter a pickup location';
+    } else if (_mode == 'hourly') {
+      if (_when.isBefore(DateTime.now())) err = 'Start time is in the past';
     } else if (!validAddress(_dropoff.text)) {
       err = 'Enter a destination';
     } else if (!_now && _when.isBefore(DateTime.now())) {
@@ -165,6 +171,16 @@ class _HeroSearchState extends ConsumerState<_HeroSearch> {
     }
     setState(() => _error = err);
     if (err != null) return;
+    if (_mode == 'hourly') {
+      final h = QuoteSearch('hourly')
+        ..pickup = _pickup.text.trim()
+        ..dropoff = _dropoff.text.trim()
+        ..pickupAt = _when
+        ..hours = _hours;
+      ref.read(lastSearchProvider('hourly').notifier).state = h;
+      context.push('/book/hourly');
+      return;
+    }
     final s = QuoteSearch('ride_now')
       ..pickup = _pickup.text.trim()
       ..dropoff = _dropoff.text.trim()
@@ -196,15 +212,16 @@ class _HeroSearchState extends ConsumerState<_HeroSearch> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: rdGap([
-              RdSegmented<bool>(
-                options: const [(true, 'Now'), (false, 'Schedule')],
-                value: _now,
+              RdSegmented<String>(
+                options: const [('now', 'Now'), ('schedule', 'Schedule'), ('hourly', 'Hourly')],
+                value: _mode,
                 onChanged: (v) => setState(() {
-                  _now = v;
-                  if (!v && _when.isBefore(DateTime.now())) _when = defaultDateTime(1);
+                  _mode = v;
+                  if (v != 'now' && _when.isBefore(DateTime.now())) _when = defaultDateTime(1);
                 }),
               ),
               if (!_now) DateTimeRow(value: _when, onChanged: (d) => setState(() => _when = d)),
+              if (_mode == 'hourly') HoursStepper(value: _hours, min: hourlyMinHours, onChanged: (h) => setState(() => _hours = h)),
               RdField(
                 label: 'Pickup',
                 icon: Icons.place_outlined,
@@ -214,10 +231,10 @@ class _HeroSearchState extends ConsumerState<_HeroSearch> {
                 action: RdFieldAction(icon: Icons.my_location, tooltip: 'Use a saved place', onPressed: _locate),
               ),
               RdField(
-                label: 'Where to?',
+                label: _mode == 'hourly' ? 'Final drop-off (optional)' : 'Where to?',
                 icon: Icons.place_outlined,
                 controller: _dropoff,
-                hint: 'Enter a destination',
+                hint: _mode == 'hourly' ? 'Where the booking ends' : 'Enter a destination',
                 textInputAction: TextInputAction.search,
                 onSubmitted: (_) => _submit(),
                 action: RdFieldAction(
@@ -231,7 +248,7 @@ class _HeroSearchState extends ConsumerState<_HeroSearch> {
                 ),
               ),
               if (_error != null) RdErrorText(_error!),
-              RdCta(label: 'Find a ride', onPressed: _submit),
+              RdCta(label: _mode == 'hourly' ? 'Find a chauffeur' : 'Find a ride', onPressed: _submit),
               const _HourlyRow(),
             ], 10),
           ),
